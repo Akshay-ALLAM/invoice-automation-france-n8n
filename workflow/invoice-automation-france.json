@@ -1,0 +1,845 @@
+{
+  "name": "Invoice Automation - France (Part 1)",
+  "nodes": [
+    {
+      "parameters": {
+        "pollTimes": {
+          "item": [
+            {
+              "mode": "everyMinute"
+            }
+          ]
+        },
+        "simple": false,
+        "filters": {
+          "q": "has:attachment filename:pdf"
+        },
+        "options": {
+          "downloadAttachments": true
+        }
+      },
+      "type": "n8n-nodes-base.gmailTrigger",
+      "typeVersion": 1.4,
+      "position": [
+        0,
+        272
+      ],
+      "name": "Invoice email arrives",
+      "retryOnFail": true
+    },
+    {
+      "parameters": {
+        "operation": "pdf",
+        "binaryPropertyName": "attachment_0",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.extractFromFile",
+      "typeVersion": 1.1,
+      "position": [
+        448,
+        -48
+      ],
+      "name": "Read PDF text"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googlePalmApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ systemInstruction: { parts: [ { text: \"You are an expert at reading French invoices. Reply with JSON only, using exactly these keys: invoice_number, supplier, supplier_siret, supplier_vat, invoice_date, due_date, total_ht, vat_rate, vat_amount, total_ttc. Rules: dates as YYYY-MM-DD. Amounts as plain numbers with a dot, no currency symbol. vat_rate as a decimal, so 20 percent becomes 0.2 and 5.5 percent becomes 0.055. SIRET and VAT number without spaces. Never calculate or correct amounts. Copy exactly what the invoice says, even if the total looks wrong.\" } ] }, contents: [ { role: \"user\", parts: [ { text: $json.text } ] } ], generationConfig: { temperature: 0, responseMimeType: \"application/json\" } }) }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        672,
+        -48
+      ],
+      "name": "AI extracts invoice data (Gemini)",
+      "retryOnFail": true
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const raw = $json.candidates[0].content.parts[0].text;\nlet d;\ntry {\n  d = JSON.parse(raw);\n} catch (e) {\n  return { json: { check_ok: false, check_issues: 'AI answer could not be read' } };\n}\n\nconst issues = [];\nconst ht = Number(d.total_ht);\nconst vat = Number(d.vat_amount);\nconst ttc = Number(d.total_ttc);\nconst rate = Number(d.vat_rate);\n\nif (Math.abs(ht + vat - ttc) > 0.02) {\n  issues.push('Total does not add up: ' + ht + ' + ' + vat + ' is ' + (ht + vat).toFixed(2) + ', invoice says ' + ttc.toFixed(2));\n}\nif (![0.2, 0.1, 0.055, 0.021].includes(rate)) {\n  issues.push('Unusual VAT rate: ' + rate);\n}\nif (Math.abs(ht * rate - vat) > 0.02) {\n  issues.push('VAT amount does not match the rate');\n}\nif (!/^\\d{14}$/.test(String(d.supplier_siret || ''))) {\n  issues.push('SIRET is not 14 digits');\n}\nif (!/^FR\\d{11}$/.test(String(d.supplier_vat || '').replace(/\\s/g, ''))) {\n  issues.push('VAT number format looks wrong');\n}\n\nreturn { json: { ...d, check_ok: issues.length === 0, check_issues: issues.join('; ') } };"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        896,
+        -48
+      ],
+      "name": "Check maths, VAT and SIRET"
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_GOOGLE_SHEET_ID",
+          "mode": "list"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": 509316720,
+          "mode": "list"
+        },
+        "filtersUI": {
+          "values": [
+            {
+              "lookupColumn": "invoice_number",
+              "lookupValue": "={{ $json.invoice_number }}"
+            }
+          ]
+        },
+        "options": {
+          "returnFirstMatch": true
+        }
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        1120,
+        -48
+      ],
+      "name": "Look up invoice number",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "30204351-71f4-44a5-af76-95a823331d45",
+              "leftValue": "={{ $json.invoice_number }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        1344,
+        -48
+      ],
+      "name": "Duplicate?"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "8b37720b-6b4b-4009-85c3-dde345d0116a",
+              "leftValue": "={{ $('Check maths, VAT and SIRET').item.json.check_ok }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        1568,
+        144
+      ],
+      "name": "All checks OK?"
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_GOOGLE_SHEET_ID",
+          "mode": "list"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": 641875067,
+          "mode": "list"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "invoice_number": "={{ $('Check maths, VAT and SIRET').item.json.invoice_number }}",
+            "supplier": "={{ $('Check maths, VAT and SIRET').item.json.supplier }}",
+            "supplier_siret": "={{ $('Check maths, VAT and SIRET').item.json.supplier_siret }}",
+            "supplier_vat": "={{ $('Check maths, VAT and SIRET').item.json.supplier_vat }}",
+            "due_date": "={{ $('Check maths, VAT and SIRET').item.json.due_date }}",
+            "total_ttc": "={{ $('Check maths, VAT and SIRET').item.json.total_ttc }}",
+            "vat_rate": "={{ $('Check maths, VAT and SIRET').item.json.vat_rate }}",
+            "vat_amount": "={{ $('Check maths, VAT and SIRET').item.json.vat_amount }}",
+            "invoice_date": "={{ $('Check maths, VAT and SIRET').item.json.invoice_date }}",
+            "total_ht": "={{ $('Check maths, VAT and SIRET').item.json.total_ht }}",
+            "status": "DUPLICATE",
+            "issue": "Already in the sheet",
+            "received_at": "={{ $now.toFormat('dd/MM/yyyy HH:mm') }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "invoice_number",
+              "displayName": "invoice_number",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "supplier",
+              "displayName": "supplier",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "supplier_siret",
+              "displayName": "supplier_siret",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "supplier_vat",
+              "displayName": "supplier_vat",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "invoice_date",
+              "displayName": "invoice_date",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "due_date",
+              "displayName": "due_date",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "total_ht",
+              "displayName": "total_ht",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "vat_rate",
+              "displayName": "vat_rate",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "vat_amount",
+              "displayName": "vat_amount",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "total_ttc",
+              "displayName": "total_ttc",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "status",
+              "displayName": "status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "issue",
+              "displayName": "issue",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "received_at",
+              "displayName": "received_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        1568,
+        -48
+      ],
+      "name": "Log duplicate"
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_GOOGLE_SHEET_ID",
+          "mode": "list"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": 509316720,
+          "mode": "list"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "supplier_vat": "={{ $('Check maths, VAT and SIRET').item.json.supplier_vat }}",
+            "invoice_number": "={{ $('Check maths, VAT and SIRET').item.json.invoice_number }}",
+            "supplier": "={{ $('Check maths, VAT and SIRET').item.json.supplier }}",
+            "supplier_siret": "={{ $('Check maths, VAT and SIRET').item.json.supplier_siret }}",
+            "invoice_date": "={{ $('Check maths, VAT and SIRET').item.json.invoice_date }}",
+            "due_date": "={{ $('Check maths, VAT and SIRET').item.json.due_date }}",
+            "vat_rate": "={{ $('Check maths, VAT and SIRET').item.json.vat_rate }}",
+            "total_ht": "={{ $('Check maths, VAT and SIRET').item.json.total_ht }}",
+            "total_ttc": "={{ $('Check maths, VAT and SIRET').item.json.total_ttc }}",
+            "vat_amount": "={{ $('Check maths, VAT and SIRET').item.json.vat_amount }}",
+            "issue": "={{ $('Check maths, VAT and SIRET').item.json.check_issues }}",
+            "status": "TO CHECK",
+            "received_at": "={{ $now.toFormat('dd/MM/yyyy HH:mm') }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "invoice_number",
+              "displayName": "invoice_number",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "supplier",
+              "displayName": "supplier",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "supplier_siret",
+              "displayName": "supplier_siret",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "supplier_vat",
+              "displayName": "supplier_vat",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "invoice_date",
+              "displayName": "invoice_date",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "due_date",
+              "displayName": "due_date",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "total_ht",
+              "displayName": "total_ht",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "vat_rate",
+              "displayName": "vat_rate",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "vat_amount",
+              "displayName": "vat_amount",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "total_ttc",
+              "displayName": "total_ttc",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "status",
+              "displayName": "status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "issue",
+              "displayName": "issue",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "received_at",
+              "displayName": "received_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        1792,
+        336
+      ],
+      "name": "Log invoice to check"
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_GOOGLE_SHEET_ID",
+          "mode": "list"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": 509316720,
+          "mode": "list"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "invoice_number": "={{ $('Check maths, VAT and SIRET').item.json.invoice_number }}",
+            "supplier": "={{ $('Check maths, VAT and SIRET').item.json.supplier }}",
+            "supplier_siret": "={{ $('Check maths, VAT and SIRET').item.json.supplier_siret }}",
+            "supplier_vat": "={{ $('Check maths, VAT and SIRET').item.json.supplier_vat }}",
+            "invoice_date": "={{ $('Check maths, VAT and SIRET').item.json.invoice_date }}",
+            "due_date": "={{ $('Check maths, VAT and SIRET').item.json.due_date }}",
+            "total_ht": "={{ $('Check maths, VAT and SIRET').item.json.total_ht }}",
+            "vat_rate": "={{ $('Check maths, VAT and SIRET').item.json.vat_rate }}",
+            "vat_amount": "={{ $('Check maths, VAT and SIRET').item.json.vat_amount }}",
+            "total_ttc": "={{ $('Check maths, VAT and SIRET').item.json.total_ttc }}",
+            "status": "OK",
+            "received_at": "={{ $now.toFormat('dd/MM/yyyy HH:mm') }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "invoice_number",
+              "displayName": "invoice_number",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "supplier",
+              "displayName": "supplier",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "supplier_siret",
+              "displayName": "supplier_siret",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "supplier_vat",
+              "displayName": "supplier_vat",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "invoice_date",
+              "displayName": "invoice_date",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "due_date",
+              "displayName": "due_date",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "total_ht",
+              "displayName": "total_ht",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "vat_rate",
+              "displayName": "vat_rate",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "vat_amount",
+              "displayName": "vat_amount",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "total_ttc",
+              "displayName": "total_ttc",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "status",
+              "displayName": "status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "issue",
+              "displayName": "issue",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "received_at",
+              "displayName": "received_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        1792,
+        144
+      ],
+      "name": "Log approved invoice"
+    },
+    {
+      "parameters": {
+        "sendTo": "you@example.com",
+        "subject": "=Invoice to check:  {{ $('Check maths, VAT and SIRET').item.json.invoice_number }}",
+        "message": "=Problem:  {{ $('Check maths, VAT and SIRET').item.json.check_issues }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.2,
+      "position": [
+        2016,
+        432
+      ],
+      "name": "Alert email"
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        224,
+        272
+      ],
+      "name": "One invoice at a time"
+    }
+  ],
+  "connections": {
+    "Invoice email arrives": {
+      "main": [
+        [
+          {
+            "node": "One invoice at a time",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read PDF text": {
+      "main": [
+        [
+          {
+            "node": "AI extracts invoice data (Gemini)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI extracts invoice data (Gemini)": {
+      "main": [
+        [
+          {
+            "node": "Check maths, VAT and SIRET",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check maths, VAT and SIRET": {
+      "main": [
+        [
+          {
+            "node": "Look up invoice number",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Look up invoice number": {
+      "main": [
+        [
+          {
+            "node": "Duplicate?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Duplicate?": {
+      "main": [
+        [
+          {
+            "node": "Log duplicate",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "All checks OK?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "All checks OK?": {
+      "main": [
+        [
+          {
+            "node": "Log approved invoice",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Log invoice to check",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log duplicate": {
+      "main": [
+        [
+          {
+            "node": "One invoice at a time",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log invoice to check": {
+      "main": [
+        [
+          {
+            "node": "Alert email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log approved invoice": {
+      "main": [
+        [
+          {
+            "node": "One invoice at a time",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Alert email": {
+      "main": [
+        [
+          {
+            "node": "One invoice at a time",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "One invoice at a time": {
+      "main": [
+        [],
+        [
+          {
+            "node": "Read PDF text",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "settings": {
+    "executionOrder": "v1"
+  }
+}
