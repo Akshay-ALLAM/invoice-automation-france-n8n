@@ -10,6 +10,8 @@ The workflow reads supplier invoices that arrive by email as PDF files, extracts
 
 ## Demo
 
+Narrated walkthrough (AI voice): [English](demo/walkthrough-en.mp4) | [Français, voix IA](demo/walkthrough-fr.mp4)
+
 ![n8n workflow canvas](screenshots/workflow-canvas.jpg)
 
 The canvas shows the full path from the email to the checks and the Google Sheet.
@@ -184,6 +186,9 @@ invoice-automation-france-n8n/
 |   |-- SECURITY.md
 |   |-- SETUP.md
 |   `-- WORKFLOW_EXPORT_CHECKLIST.md
+|-- demo/
+|   |-- walkthrough-en.mp4
+|   `-- walkthrough-fr.mp4
 |-- sample-data/
 |   `-- sample_invoices.csv
 |-- samples/
